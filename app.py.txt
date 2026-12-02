@@ -1,0 +1,318 @@
+
+from pathlib import Path
+import streamlit as st
+import pandas as pd
+
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+
+# --------------------------------------------------
+# PAGE SETTINGS
+# --------------------------------------------------
+
+st.set_page_config(
+    page_title="HelpDesk AI",
+    page_icon="🤖",
+    layout="centered"
+)
+
+st.title("🤖 HelpDesk AI")
+
+st.write(
+    "Welcome to HelpDesk AI! This app uses machine learning "
+    "to automatically categorize support requests into "
+    "Technology, Billing, or Account Access."
+)
+
+st.divider()
+
+
+# --------------------------------------------------
+# LOAD AND VALIDATE DATASET
+# --------------------------------------------------
+
+@st.cache_data
+def load_dataset(csv_contents):
+
+    from io import StringIO
+
+    df = pd.read_csv(StringIO(csv_contents))
+
+    required_columns = ["request", "category"]
+
+    if not all(column in df.columns for column in required_columns):
+        raise ValueError(
+            "The CSV must contain request and category columns."
+        )
+
+    df = df[required_columns]
+
+    if df.isnull().any().any():
+        raise ValueError(
+            "The dataset contains missing values. Please fix the CSV."
+        )
+
+    if (df["request"].astype(str).str.strip() == "").any():
+        raise ValueError(
+            "Some support requests are blank."
+        )
+
+    if (df["category"].astype(str).str.strip() == "").any():
+        raise ValueError(
+            "Some categories are blank."
+        )
+
+    expected_counts = {
+        "Technology": 30,
+        "Billing": 30,
+        "Account Access": 30
+    }
+
+    if len(df) != 90:
+        raise ValueError(
+            "The dataset must contain exactly 90 requests."
+        )
+
+    if df["category"].value_counts().to_dict() != expected_counts:
+        raise ValueError(
+            "The dataset must contain exactly 30 requests "
+            "for each category: Technology, Billing, "
+            "and Account Access."
+        )
+
+    if df["request"].duplicated().any():
+        raise ValueError(
+            "The dataset contains duplicate requests."
+        )
+
+    return df
+
+
+# --------------------------------------------------
+# TRAIN AND EVALUATE MODEL
+# --------------------------------------------------
+
+@st.cache_resource
+def train_model(csv_contents):
+
+    from io import StringIO
+
+    df = load_dataset(csv_contents)
+
+    X = df["request"]
+    y = df["category"]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=0.20,
+        random_state=42,
+        stratify=y
+    )
+
+    model = Pipeline([
+        ("tfidf", TfidfVectorizer()),
+        ("classifier", LogisticRegression())
+    ])
+
+    model.fit(X_train, y_train)
+
+    predictions = model.predict(X_test)
+
+    accuracy = accuracy_score(y_test, predictions)
+
+    return model, accuracy, len(X_test), df
+
+
+# --------------------------------------------------
+# LOAD CSV FILE
+# --------------------------------------------------
+
+csv_path = Path(__file__).parent / "tickets.csv"
+
+try:
+    if not csv_path.exists():
+        st.error(
+            "We couldn't find tickets.csv. "
+            "Please place tickets.csv in the same folder as app.py."
+        )
+        st.stop()
+
+    csv_contents = csv_path.read_text(encoding="utf-8")
+
+    df = load_dataset(csv_contents)
+
+    model, accuracy, test_count, df = train_model(csv_contents)
+
+except (ValueError, pd.errors.ParserError, UnicodeDecodeError) as error:
+    st.error(f"Dataset Error: {error}")
+    st.stop()
+
+except OSError:
+    st.error(
+        "There was a problem reading tickets.csv. "
+        "Please check that the file is accessible."
+    )
+    st.stop()
+
+
+# --------------------------------------------------
+# DATASET INFORMATION
+# --------------------------------------------------
+
+st.header("📊 Dataset Overview")
+
+st.write("Our model is trained using 90 fictional support requests.")
+
+counts = df["category"].value_counts()
+
+col1, col2, col3 = st.columns(3)
+
+with col1:
+    st.metric("Technology", counts["Technology"])
+
+with col2:
+    st.metric("Billing", counts["Billing"])
+
+with col3:
+    st.metric("Account Access", counts["Account Access"])
+
+
+# --------------------------------------------------
+# MODEL PERFORMANCE
+# --------------------------------------------------
+
+st.subheader("Model Performance")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.metric(
+        "Test Accuracy",
+        f"{accuracy:.1%}"
+    )
+
+with col2:
+    st.metric(
+        "Test Examples",
+        test_count
+    )
+
+st.caption(
+    "Accuracy measures how many predictions were correct "
+    "on the fictional test dataset. It does not measure "
+    "confidence in an individual prediction."
+)
+
+st.divider()
+
+
+# --------------------------------------------------
+# CLASSIFY SUPPORT REQUEST
+# --------------------------------------------------
+
+st.header("🎫 Classify a Support Request")
+
+st.write(
+    "Enter a support request below and let AI determine "
+    "which department should handle it."
+)
+
+user_request = st.text_area(
+    "Enter your support request:",
+    height=180,
+    placeholder="Example: My computer keeps freezing whenever I open an application..."
+)
+
+if st.button("🔍 Classify Request", use_container_width=True):
+
+    if not user_request.strip():
+        st.warning(
+            "Please enter a support request before clicking classify."
+        )
+
+    else:
+        prediction = model.predict([user_request.strip()])[0]
+
+        st.subheader("Prediction")
+
+        if prediction == "Technology":
+            st.success("💻 Technology")
+
+        elif prediction == "Billing":
+            st.success("💳 Billing")
+
+        elif prediction == "Account Access":
+            st.success("🔐 Account Access")
+
+        st.write(
+            f"The AI classified your request as **{prediction}**."
+        )
+
+
+st.divider()
+
+
+# --------------------------------------------------
+# EXAMPLE REQUESTS
+# --------------------------------------------------
+
+st.header("💡 Example Requests")
+
+st.write("Here are three examples of requests you can try:")
+
+st.markdown("""
+1. **Technology:** My laptop keeps freezing when I open programs.
+
+2. **Billing:** I was charged twice for my monthly subscription.
+
+3. **Account Access:** I forgot my password and cannot sign in.
+""")
+
+
+# --------------------------------------------------
+# HOW IT WORKS
+# --------------------------------------------------
+
+st.divider()
+
+st.header("⚙️ How It Works")
+
+st.markdown("""
+**1. Dataset**
+
+The app reads 90 fictional support requests from tickets.csv.
+
+**2. Training**
+
+The dataset is split into 80% training data and 20% testing data.
+
+**3. Machine Learning**
+
+TF-IDF converts text into numerical features, and
+Logistic Regression learns patterns from the training requests.
+
+**4. Prediction**
+
+When someone enters a new request, the trained model predicts
+whether it belongs to Technology, Billing, or Account Access.
+""")
+
+
+# --------------------------------------------------
+# DISCLAIMER
+# --------------------------------------------------
+
+st.divider()
+
+st.info(
+    "Classroom prototype trained on fictional examples. "
+    "Predictions may be incorrect. "
+    "Unrelated requests may still receive a category."
+)
+
+st.caption("HelpDesk AI | Machine Learning Classroom Project")
